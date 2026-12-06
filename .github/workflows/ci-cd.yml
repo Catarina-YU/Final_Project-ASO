@@ -1,0 +1,235 @@
+name: CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # 1. Testes do back (contra um Postgres descartável, com senha gerada na hora)
+  backend-test:
+    name: Testes do back
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Instalar pnpm (versão do projeto)
+        run: corepack enable && corepack prepare pnpm@11.20.0 --activate
+      - name: Subir Postgres descartável
+        run: |
+          pw="$(openssl rand -hex 16)"
+          echo "::add-mask::$pw"
+          echo "DB_PASSWORD=$pw" >> "$GITHUB_ENV"
+          docker run -d --name ci-pg -p 5432:5432 \
+            -e POSTGRES_DB=aso -e POSTGRES_USER=aso -e POSTGRES_PASSWORD="$pw" \
+            postgres:17.12-alpine3.24
+          for i in $(seq 1 30); do
+            docker exec ci-pg pg_isready -U aso -d aso && exit 0
+            sleep 2
+          done
+          echo "Postgres não ficou pronto" >&2
+          exit 1
+      - name: Instalar dependências
+        working-directory: backend
+        run: pnpm install --frozen-lockfile
+      - name: Checar tipos / build
+        working-directory: backend
+        run: pnpm build
+      - name: Testes
+        working-directory: backend
+        env:
+          DB_HOST: localhost
+          DB_PORT: "5432"
+          DB_NAME: aso
+          DB_USER: aso
+        run: pnpm test
+
+  # 2. Lint e build do front
+  frontend-check:
+    name: Lint e build do front
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Instalar dependências
+        working-directory: frontend
+        run: npm ci
+      - name: Lint
+        working-directory: frontend
+        run: npm run lint
+      - name: Build
+        working-directory: frontend
+        env:
+          NEXT_PUBLIC_API_URL: /api
+        run: npm run build
+
+  # 3. Build das imagens e push para o GHCR (tags: sha e, na main, latest)
+  build-push:
+    name: Build e push (${{ matrix.name }})
+    needs: [backend-test, frontend-check]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - name: backend
+            context: backend
+            target: runner
+          - name: frontend
+            context: frontend
+            target: runner
+          - name: nginx
+            context: nginx
+            target: ""
+    steps:
+      - uses: actions/checkout@v4
+      - name: Nome do dono em minúsculas (exigido pelo GHCR)
+        run: echo "OWNER=${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_ENV"
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          target: ${{ matrix.target }}
+          push: true
+          tags: |
+            ghcr.io/${{ env.OWNER }}/aso-${{ matrix.name }}:${{ github.sha }}
+            ${{ github.ref == 'refs/heads/main' && format('ghcr.io/{0}/aso-{1}:latest', env.OWNER, matrix.name) || '' }}
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+
+  # 4. Teste de integração: sobe a stack de produção (imagens recém-publicadas) no runner
+  integration:
+    name: Teste de integração
+    needs: build-push
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Nome do dono em minúsculas
+        run: echo "OWNER=${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_ENV"
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Criar .env descartável
+        run: |
+          pw="$(openssl rand -hex 16)"
+          echo "::add-mask::$pw"
+          {
+            echo "DB_NAME=aso"
+            echo "DB_USER=aso"
+            echo "DB_PASSWORD=$pw"
+            echo "GHCR_OWNER=$OWNER"
+            echo "IMAGE_TAG=${{ github.sha }}"
+          } > .env
+      - name: Subir a stack
+        run: |
+          docker compose -f compose.prod.yaml pull
+          docker compose -f compose.prod.yaml up -d --wait --wait-timeout 180
+      - name: Smoke test (health + gravação/leitura)
+        run: bash scripts/smoke-test.sh http://localhost
+      - name: Logs em caso de falha
+        if: failure()
+        run: docker compose -f compose.prod.yaml logs --no-color --tail 100
+      - name: Derrubar a stack
+        if: always()
+        run: docker compose -f compose.prod.yaml down -v
+
+  # 5. Deploy na VM (somente main). Só roda depois que a VM existe: defina a variável
+  #    de repositório DEPLOY_ENABLED=true (Settings > Secrets and variables > Actions > Variables).
+  deploy:
+    name: Deploy
+    needs: integration
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    environment: production
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: read
+    env:
+      DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+      DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configurar SSH
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          ssh-keyscan -H "$DEPLOY_HOST" >> ~/.ssh/known_hosts
+      - name: Enviar compose.prod.yaml
+        run: scp -i ~/.ssh/id_deploy compose.prod.yaml "$DEPLOY_USER@$DEPLOY_HOST:~/aso/compose.prod.yaml"
+      - name: Login no GHCR na VM (token temporário do job)
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_USER: ${{ github.actor }}
+        run: |
+          printf '%s' "$GHCR_TOKEN" | ssh -i ~/.ssh/id_deploy "$DEPLOY_USER@$DEPLOY_HOST" \
+            "docker login ghcr.io -u '$GHCR_USER' --password-stdin"
+      - name: Atualizar containers
+        run: |
+          ssh -i ~/.ssh/id_deploy "$DEPLOY_USER@$DEPLOY_HOST" bash -s <<'REMOTE'
+          set -euo pipefail
+          cd ~/aso
+          export IMAGE_TAG="${{ github.sha }}"
+          docker compose -f compose.prod.yaml pull
+          docker compose -f compose.prod.yaml up -d --remove-orphans --wait --wait-timeout 180
+          docker image prune -f
+          REMOTE
+
+  # 6. Teste pós-deploy na URL pública
+  post-deploy:
+    name: Teste pós-deploy
+    needs: deploy
+    runs-on: ubuntu-latest
+    env:
+      PUBLIC_URL: ${{ vars.PUBLIC_URL }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Smoke test na URL pública
+        run: |
+          test -n "$PUBLIC_URL" || { echo "Defina a variável PUBLIC_URL (ex.: https://meu-dominio)" >&2; exit 1; }
+          bash scripts/smoke-test.sh "$PUBLIC_URL"
+      - name: HTTP deve redirecionar para HTTPS
+        run: |
+          case "$PUBLIC_URL" in
+            https://*)
+              http_url="http://${PUBLIC_URL#https://}"
+              out="$(curl -sS -o /dev/null -w '%{http_code} %{redirect_url}' --max-time 10 "$http_url/")"
+              echo "$out"
+              case "$out" in
+                30[1278]\ https://*) ;;
+                *) echo "HTTP não redireciona para HTTPS" >&2; exit 1 ;;
+              esac
+              ;;
+            *) echo "PUBLIC_URL não é HTTPS; pulando verificação de redirecionamento" ;;
+          esac

@@ -1,0 +1,63 @@
+# Ambiente de PRODUÇÃO: só imagens do GHCR (sem build). Só o Nginx expõe porta.
+#   docker compose -f compose.prod.yaml pull
+#   docker compose -f compose.prod.yaml up -d
+name: aso
+
+services:
+  db:
+    image: postgres:17.12-alpine3.24
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_NAME:?Defina DB_NAME no arquivo .env}
+      POSTGRES_USER: ${DB_USER:?Defina DB_USER no arquivo .env}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Defina DB_PASSWORD no arquivo .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    networks: [data]
+
+  back:
+    image: ghcr.io/${GHCR_OWNER:?Defina GHCR_OWNER no arquivo .env}/aso-backend:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    environment:
+      PORT: "3000"
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_NAME: ${DB_NAME}
+      DB_USER: ${DB_USER}
+      DB_PASSWORD: ${DB_PASSWORD}
+    depends_on:
+      db:
+        condition: service_healthy
+    networks: [edge, data]
+
+  front:
+    image: ghcr.io/${GHCR_OWNER}/aso-frontend:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    networks: [edge]
+
+  nginx:
+    image: ghcr.io/${GHCR_OWNER}/aso-nginx:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    ports:
+      - "80:8080"
+    depends_on:
+      front:
+        condition: service_healthy
+      back:
+        condition: service_healthy
+    networks: [edge]
+
+networks:
+  edge:
+  # Rede interna: o banco não tem saída nem entrada externa.
+  data:
+    internal: true
+
+volumes:
+  pgdata:

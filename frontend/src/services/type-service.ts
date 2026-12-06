@@ -25,7 +25,7 @@ export const typeService = {
   },
 
   async update(id: Id, payload: TypePayload): Promise<void> {
-    await request(`/type/${idPath(id)}/update`, { method: "PUT", body: payload });
+    await request(`/type/${idPath(id)}/update`, { method: "PATCH", body: payload });
   },
 
   async remove(id: Id): Promise<void> {

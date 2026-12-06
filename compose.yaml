@@ -1,0 +1,109 @@
+# Ambiente de DESENVOLVIMENTO.
+#   docker compose up --build
+# Acesse http://localhost:8080 (Nginx). Portas de depuração abertas só em 127.0.0.1.
+name: aso
+
+services:
+  db:
+    image: postgres:17.12-alpine3.24
+    environment:
+      POSTGRES_DB: ${DB_NAME:-aso}
+      POSTGRES_USER: ${DB_USER:-aso}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Defina DB_PASSWORD no arquivo .env}
+    ports:
+      - "127.0.0.1:${DB_DEBUG_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+    networks: [data]
+
+  back:
+    build:
+      context: ./backend
+      target: dev
+    environment:
+      PORT: "3000"
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_NAME: ${DB_NAME:-aso}
+      DB_USER: ${DB_USER:-aso}
+      DB_PASSWORD: ${DB_PASSWORD:?Defina DB_PASSWORD no arquivo .env}
+    volumes:
+      - ./backend/src:/app/src
+    ports:
+      - "127.0.0.1:${API_DEBUG_PORT:-3000}:3000"
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+    networks: [edge, data]
+
+  front:
+    build:
+      context: ./frontend
+      target: dev
+    environment:
+      NEXT_PUBLIC_API_URL: /api
+      NEXT_WATCH_POLL_MS: "1000"
+    volumes:
+      - ./frontend:/app
+      - front_node_modules:/app/node_modules
+    ports:
+      - "127.0.0.1:${FRONT_DEBUG_PORT:-3001}:3001"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    networks: [edge]
+
+  nginx:
+    build: ./nginx
+    ports:
+      - "127.0.0.1:${NGINX_PORT:-8080}:8080"
+    depends_on:
+      front:
+        condition: service_healthy
+      back:
+        condition: service_healthy
+    networks: [edge]
+
+  # Insere dados de exemplo depois que a API criou as tabelas e encerra.
+  seed:
+    image: postgres:17.12-alpine3.24
+    restart: "no"
+    environment:
+      PGHOST: db
+      PGDATABASE: ${DB_NAME:-aso}
+      PGUSER: ${DB_USER:-aso}
+      PGPASSWORD: ${DB_PASSWORD:?Defina DB_PASSWORD no arquivo .env}
+    volumes:
+      - ./db/seed.sql:/seed.sql:ro
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        until psql -qc 'SELECT 1 FROM task LIMIT 1' >/dev/null 2>&1; do sleep 1; done
+        psql -v ON_ERROR_STOP=1 -q -f /seed.sql
+    depends_on:
+      back:
+        condition: service_healthy
+    networks: [data]
+
+networks:
+  edge:
+  data:
+
+volumes:
+  pgdata:
+  front_node_modules:

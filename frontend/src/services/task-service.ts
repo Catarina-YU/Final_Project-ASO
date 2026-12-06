@@ -38,11 +38,6 @@ export function normalizeTask(raw: unknown): Task {
   };
 }
 
-/** O controller do backend lê `duedate` (minúsculo); enviamos também `dueDate`, que é o campo do modelo. */
-function toBody(payload: TaskPayload) {
-  return payload.dueDate === undefined ? payload : { ...payload, duedate: payload.dueDate };
-}
-
 export const taskService = {
   async list(): Promise<Task[]> {
     return unwrapList(await request("/task/list")).map(normalizeTask);
@@ -53,16 +48,15 @@ export const taskService = {
   },
 
   async create(payload: TaskPayload): Promise<void> {
-    await request("/task/create", { method: "POST", body: toBody(payload) });
+    await request("/task/create", { method: "POST", body: payload });
   },
 
   async update(id: Id, payload: TaskPayload): Promise<void> {
-    await request(`/task/${idPath(id)}/update`, { method: "PATCH", body: toBody(payload) });
+    await request(`/task/${idPath(id)}/update`, { method: "PATCH", body: payload });
   },
 
   async complete(id: Id): Promise<void> {
-    // O backend registra esta rota como PUT (e não PATCH, como o uncomplete).
-    await request(`/task/${idPath(id)}/complete`, { method: "PUT" });
+    await request(`/task/${idPath(id)}/complete`, { method: "PATCH" });
   },
 
   async uncomplete(id: Id): Promise<void> {
