@@ -4,8 +4,6 @@ Aplicação web para organizar tarefas por categoria. Resolve o problema de ter 
 
 O projeto é uma stack completa em containers (nginx, front, back, banco e monitoramento), com ambientes de desenvolvimento e produção, pipeline de CI/CD no GitHub Actions e imagens publicadas no GHCR.
 
-> **Como usar este README:** os trechos marcados com **[PREENCHER]** dependem de informações que só a equipe tem (nomes, endereço público, servidor). Procure por `PREENCHER` e complete antes de marcar a tag `v1.0`.
-
 ## Sumário
 
 1. [Equipe](#1-equipe)
@@ -33,10 +31,10 @@ O grupo tem duas pessoas.
 
 | Integrante | Camada sob responsabilidade |
 |---|---|
-| Catarina Silva (`Catarina-YU`) | Front-end (Next.js) e infraestrutura: Dockerfiles do front e do nginx, Compose de dev e produção, nginx, pipeline de CI/CD, monitoramento, testes e este README |
-| Rubens-Lira (`Rubens-Lira`) | Back-end: API Node.js, modelos e banco de dados, e o Dockerfile original do back |
+| Catarina Silva (`Catarina-YU`) | Front-end (Next.js) |
+| Rubens Lira (`Rubens-Lira`) | Back-end (API Node.js e modelo de dados) |
 
-**[PREENCHER]** Confira o nome completo do Rubens e o deploy na nuvem (quem criou e configurou a VM).
+Rubens Lira e Catarina Silva ficaram responsáveis por toda a infraestrutura (Dockerfiles, Compose, nginx, pipeline, monitoramento e deploy).
 
 ## 2. Endereços
 
@@ -371,6 +369,6 @@ Nunca versione chaves, tokens ou o `.env`.
 | Integrante | Contribuição |
 |---|---|
 | Catarina Silva | **Front-end:** dashboard com resumo, gerenciamento de tarefas (CRUD, conclusão, filtros e pesquisa) e de categorias, camada de serviços e hooks para a API, tratamento de erros e estados de carregamento, tema responsivo. **Infraestrutura:** Dockerfiles (front e nginx) e ajustes no do back, `compose.yaml` e `compose.prod.yaml`, nginx como proxy reverso, seed de dados de exemplo, rota `/api/health`, testes de integração do back e smoke test, pipeline no GitHub Actions, Prometheus e Grafana (métricas no back, dashboard) e documentação. |
-| Rubens-Lira | **Back-end:** API REST em Node.js, TypeScript, Express e Sequelize (rotas `/task` e `/type`), modelos e criação das tabelas no PostgreSQL, Dockerfile original do back e a inclusão do back no repositório. **[PREENCHER]** inclua qualquer outra parte que ele tenha feito (por exemplo, a criação e a configuração da VM). |
+| Rubens-Lira | **Back-end:** API REST em Node.js, TypeScript, Express e Sequelize (rotas `/task` e `/type`), modelos e criação das tabelas no PostgreSQL, Dockerfile original do back e a inclusão do back no repositório. **Infraestrutura**, pipeline, monitoramento, deploy e documentação, em conjunto com a Catarina. |
 
 Os commits do repositório (`git shortlog -sn`) registram a autoria de cada parte.
