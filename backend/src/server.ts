@@ -1,11 +1,13 @@
 import express, { Request, Response } from 'express';
 import routes from './routes/index.js';
 import sequelize from './config/index.js';
+import { metricsMiddleware } from './metrics.js';
 
 const app = express();
 
 sequelize.sync({force: false})
 
+app.use(metricsMiddleware);
 app.use(express.json());
 
 // Usado pelo HEALTHCHECK do container, pelo Nginx e pelos testes de integração/pós-deploy.

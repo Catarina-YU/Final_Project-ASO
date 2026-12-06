@@ -79,6 +79,55 @@ services:
         condition: service_healthy
     networks: [edge]
 
+  # --- Monitoramento ---
+  nginx-exporter:
+    image: nginx/nginx-prometheus-exporter:1.5.4
+    command: ["--nginx.scrape-uri=http://nginx:8081/stub_status"]
+    depends_on:
+      nginx:
+        condition: service_healthy
+    networks: [edge]
+
+  prometheus:
+    build: ./monitoring/prometheus
+    volumes:
+      - promdata:/prometheus
+    ports:
+      - "127.0.0.1:${PROMETHEUS_DEBUG_PORT:-9090}:9090"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9090/-/healthy"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    depends_on:
+      back:
+        condition: service_healthy
+    networks: [edge]
+
+  # Acesso pelo Nginx em /grafana/, sempre com login.
+  grafana:
+    build: ./monitoring/grafana
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Defina GRAFANA_ADMIN_PASSWORD no arquivo .env}
+      GF_SERVER_ROOT_URL: ${GRAFANA_ROOT_URL:-http://localhost:${NGINX_PORT:-8080}/grafana/}
+      GF_SERVER_SERVE_FROM_SUB_PATH: "true"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+    volumes:
+      - grafanadata:/var/lib/grafana
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    networks: [edge]
+
   # Insere dados de exemplo depois que a API criou as tabelas e encerra.
   seed:
     image: postgres:17.12-alpine3.24
@@ -107,3 +156,5 @@ networks:
 volumes:
   pgdata:
   front_node_modules:
+  promdata:
+  grafanadata:

@@ -98,6 +98,12 @@ jobs:
           - name: nginx
             context: nginx
             target: ""
+          - name: prometheus
+            context: monitoring/prometheus
+            target: ""
+          - name: grafana
+            context: monitoring/grafana
+            target: ""
     steps:
       - uses: actions/checkout@v4
       - name: Nome do dono em minúsculas (exigido pelo GHCR)
@@ -144,6 +150,8 @@ jobs:
             echo "DB_NAME=aso"
             echo "DB_USER=aso"
             echo "DB_PASSWORD=$pw"
+            echo "GRAFANA_ADMIN_PASSWORD=$(openssl rand -hex 16)"
+            echo "GRAFANA_ROOT_URL=http://localhost/grafana/"
             echo "GHCR_OWNER=$OWNER"
             echo "IMAGE_TAG=${{ github.sha }}"
           } > .env
@@ -153,6 +161,18 @@ jobs:
           docker compose -f compose.prod.yaml up -d --wait --wait-timeout 180
       - name: Smoke test (health + gravação/leitura)
         run: bash scripts/smoke-test.sh http://localhost
+      - name: Prometheus deve coletar todos os alvos
+        run: |
+          for i in $(seq 1 20); do
+            out="$(docker compose -f compose.prod.yaml exec -T prometheus wget -qO- http://127.0.0.1:9090/api/v1/targets)"
+            up=$(printf '%s' "$out" | grep -o '"health":"up"' | wc -l)
+            down=$(printf '%s' "$out" | grep -o '"health":"\(down\|unknown\)"' | wc -l)
+            echo "alvos up=$up fora=$down"
+            [ "$up" -ge 3 ] && [ "$down" -eq 0 ] && exit 0
+            sleep 5
+          done
+          echo "Prometheus não está coletando os 3 alvos (prometheus, back, nginx)" >&2
+          exit 1
       - name: Logs em caso de falha
         if: failure()
         run: docker compose -f compose.prod.yaml logs --no-color --tail 100

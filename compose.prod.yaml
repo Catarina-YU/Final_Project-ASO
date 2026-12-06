@@ -53,6 +53,55 @@ services:
         condition: service_healthy
     networks: [edge]
 
+  # --- Monitoramento (sem portas publicadas; Grafana sai pelo Nginx em /grafana/) ---
+  nginx-exporter:
+    image: nginx/nginx-prometheus-exporter:1.5.4
+    restart: unless-stopped
+    command: ["--nginx.scrape-uri=http://nginx:8081/stub_status"]
+    depends_on:
+      nginx:
+        condition: service_healthy
+    networks: [edge]
+
+  prometheus:
+    image: ghcr.io/${GHCR_OWNER}/aso-prometheus:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    volumes:
+      - promdata:/prometheus
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9090/-/healthy"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    depends_on:
+      back:
+        condition: service_healthy
+    networks: [edge]
+
+  grafana:
+    image: ghcr.io/${GHCR_OWNER}/aso-grafana:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Defina GRAFANA_ADMIN_PASSWORD no arquivo .env}
+      GF_SERVER_ROOT_URL: ${GRAFANA_ROOT_URL:?Defina GRAFANA_ROOT_URL no arquivo .env}
+      GF_SERVER_SERVE_FROM_SUB_PATH: "true"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+    volumes:
+      - grafanadata:/var/lib/grafana
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    networks: [edge]
+
 networks:
   edge:
   # Rede interna: o banco não tem saída nem entrada externa.
@@ -61,3 +110,5 @@ networks:
 
 volumes:
   pgdata:
+  promdata:
+  grafanadata:

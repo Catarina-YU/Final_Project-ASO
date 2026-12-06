@@ -1,0 +1,18 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  # API (prom-client) em porta interna, sem passar pelo Nginx.
+  - job_name: back
+    static_configs:
+      - targets: ["back:9464"]
+
+  # Nginx, via nginx-prometheus-exporter (lê /stub_status).
+  - job_name: nginx
+    static_configs:
+      - targets: ["nginx-exporter:9113"]

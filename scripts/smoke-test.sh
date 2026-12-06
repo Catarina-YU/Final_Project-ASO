@@ -48,4 +48,11 @@ step "Front-end"
 curl -fsS --max-time 10 -o /dev/null "$BASE_URL/" || fail "front não respondeu em $BASE_URL/"
 echo "front ok"
 
+step "Monitoramento protegido"
+status_of() { curl -sS --max-time 10 -o /dev/null -w '%{http_code}' "$@"; }
+[ "$(status_of "$BASE_URL/grafana/api/health")" = "200" ] || fail "Grafana não respondeu em /grafana/"
+[ "$(status_of "$BASE_URL/grafana/api/search")" = "401" ] || fail "Grafana está acessível sem login"
+[ "$(status_of "$BASE_URL/api/metrics")" = "404" ] || fail "/api/metrics não deveria estar público"
+echo "grafana exige login e /metrics não está público"
+
 printf '\nSmoke test concluído com sucesso.\n'
