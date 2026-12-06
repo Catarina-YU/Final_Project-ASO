@@ -42,12 +42,10 @@ O grupo tem duas pessoas.
 
 | Recurso | Endereço |
 |---|---|
-| Aplicação (HTTPS) | `https://SEU-DOMINIO` |
-| Painel de monitoramento (Grafana, exige login) | `https://SEU-DOMINIO/grafana/` |
-| Healthcheck da API | `https://SEU-DOMINIO/api/health` |
+| Aplicação (HTTPS) | `https://aso-project.duckdns.org` |
+| Painel de monitoramento (Grafana, exige login) | `https://aso-project.duckdns.org/grafana/` |
+| Healthcheck da API | `https://aso-project.duckdns.org/api/health` |
 | Repositório | <https://github.com/Catarina-YU/Final_Project-ASO> |
-
-**[PREENCHER]** Depois do deploy, troque `SEU-DOMINIO` pelo domínio real nas três linhas acima (uma busca e substituição resolve) e apague esta observação. O mesmo domínio vai nas variáveis `PUBLIC_URL` e `GRAFANA_ROOT_URL` (seções 7 e 11).
 
 Em desenvolvimento: aplicação em <http://localhost:8080> e Grafana em <http://localhost:8080/grafana/>.
 
@@ -268,22 +266,22 @@ Ele grava e lê dados pela API e remove o que criou ao final. Termina com códig
 
 ## 11. Deploy
 
-> **[PREENCHER]** Informe onde está hospedado (provedor, tipo e tamanho da VM, região, domínio) e a data do deploy.
+**Onde está hospedado:** AWS EC2, região Ohio (`us-east-2`), instância `t3.small` (2 vCPU, 2 GiB), Ubuntu Server 26.04 LTS, disco gp3 de 20 GiB e IP elástico `16.58.166.59`. Domínio: `aso-project.duckdns.org` (DuckDNS). Primeiro deploy em 06/12/2026.
 
 **Modelo adotado:** VM Linux com Docker. O workflow entra por SSH e executa `docker compose pull` e `up -d`.
 
 **Configuração do servidor** (roteiro; marque o que foi feito):
 
-- Usuário comum com `sudo` e login **somente por chave SSH**.
-- No `/etc/ssh/sshd_config`: `PermitRootLogin no` e `PasswordAuthentication no`.
-- Firewall liberando **apenas as portas 22, 80 e 443**.
-- Docker e Compose v2 instalados; o usuário do deploy no grupo `docker`.
-- Pasta `~/aso` com um `.env` próprio (mesmo formato do `.env.example`) e permissão `600`.
-- Domínio ou subdomínio apontando para o IP fixo da VM.
+- [x] Usuário comum com `sudo` e login **somente por chave SSH**.
+- [x] No `/etc/ssh/sshd_config`: `PermitRootLogin no` e `PasswordAuthentication no`.
+- [x] Firewall liberando **apenas as portas 22, 80 e 443**.
+- [x] Docker e Compose v2 instalados; o usuário do deploy no grupo `docker`.
+- [x] Pasta `~/aso` com um `.env` próprio (mesmo formato do `.env.example`) e permissão `600`.
+- [x] Domínio ou subdomínio apontando para o IP fixo da VM.
 
 **HTTPS e certificado:** o certificado é da Let's Encrypt, emitido pelo serviço `certbot` pelo desafio HTTP-01 (webroot compartilhado com o nginx). Os arquivos ficam no volume Docker `letsencrypt` (`/etc/letsencrypt`), e os do desafio no volume `certbot-www`. O nginx escolhe o modo ao iniciar: com certificado para `DOMAIN`, escuta em HTTPS (443) com TLS 1.2 e 1.3, HTTP/2 e HSTS, e responde `301` para `https://DOMAIN` em qualquer requisição HTTP (exceto o desafio ACME); sem certificado, serve só HTTP (necessário na primeira emissão). Os passos da emissão estão na seção 8. A renovação é automática (certbot a cada 12 h, recarga do nginx a cada 6 h).
 
-**[PREENCHER]** Informe a data da emissão do certificado, se testou antes no ambiente de testes (`LETSENCRYPT_STAGING=1`) e o resultado de `curl -I http://SEU-DOMINIO`.
+**Emissão:** em 06/12/2026, primeiro no ambiente de testes (`LETSENCRYPT_STAGING=1`) e depois o certificado real, válido até 06/03/2027. Resultado de `curl -I http://aso-project.duckdns.org`: `HTTP/1.1 301 Moved Permanently` com `Location: https://aso-project.duckdns.org/`.
 
 **Configuração no GitHub** (somente os nomes):
 
