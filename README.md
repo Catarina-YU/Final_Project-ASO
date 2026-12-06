@@ -268,10 +268,10 @@ Ele grava e lê dados pela API e remove o que criou ao final. Termina com códig
 
 **Modelo adotado:** VM Linux com Docker. O workflow entra por SSH e executa `docker compose pull` e `up -d`.
 
-**Configuração do servidor** (roteiro; marque o que foi feito):
+**Configuração do servidor** (feita com o script [`scripts/setup-vm.sh`](scripts/setup-vm.sh); o deploy usa uma chave SSH própria, separada da chave de administração da VM):
 
 - [x] Usuário comum com `sudo` e login **somente por chave SSH**.
-- [x] No `/etc/ssh/sshd_config`: `PermitRootLogin no` e `PasswordAuthentication no`.
+- [x] Em `/etc/ssh/sshd_config.d/99-aso.conf`: `PermitRootLogin no` e `PasswordAuthentication no`.
 - [x] Firewall liberando **apenas as portas 22, 80 e 443**.
 - [x] Docker e Compose v2 instalados; o usuário do deploy no grupo `docker`.
 - [x] Pasta `~/aso` com um `.env` próprio (mesmo formato do `.env.example`) e permissão `600`.
