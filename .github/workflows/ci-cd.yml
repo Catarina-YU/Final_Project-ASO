@@ -104,6 +104,9 @@ jobs:
           - name: grafana
             context: monitoring/grafana
             target: ""
+          - name: certbot
+            context: certbot
+            target: ""
     steps:
       - uses: actions/checkout@v4
       - name: Nome do dono em minúsculas (exigido pelo GHCR)
@@ -152,6 +155,8 @@ jobs:
             echo "DB_PASSWORD=$pw"
             echo "GRAFANA_ADMIN_PASSWORD=$(openssl rand -hex 16)"
             echo "GRAFANA_ROOT_URL=http://localhost/grafana/"
+            echo "DOMAIN=localhost"
+            echo "LETSENCRYPT_EMAIL=ci@example.com"
             echo "GHCR_OWNER=$OWNER"
             echo "IMAGE_TAG=${{ github.sha }}"
           } > .env
@@ -173,6 +178,30 @@ jobs:
           done
           echo "Prometheus não está coletando os 3 alvos (prometheus, back, nginx)" >&2
           exit 1
+      - name: Nginx em modo HTTPS (certificado autoassinado de teste)
+        run: |
+          # Simula o que o certbot grava: dono UID 101 (usuário do Nginx), chave 0600.
+          docker run --rm -v aso_letsencrypt:/le alpine:3.24 sh -c '
+            apk add -q --no-cache openssl &&
+            mkdir -p /le/live/localhost &&
+            openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
+              -keyout /le/live/localhost/privkey.pem -out /le/live/localhost/fullchain.pem 2>/dev/null &&
+            chmod 600 /le/live/localhost/privkey.pem &&
+            chown -R 101:101 /le'
+          docker compose -f compose.prod.yaml restart nginx
+          for i in $(seq 1 30); do
+            curl -fsS -o /dev/null http://localhost/nginx-health && break
+            sleep 2
+          done
+          out="$(curl -sS -o /dev/null -w '%{http_code} %{redirect_url}' http://localhost/)"
+          echo "HTTP -> $out"
+          case "$out" in
+            "301 https://localhost/") ;;
+            *) echo "HTTP não redirecionou para HTTPS" >&2; exit 1 ;;
+          esac
+          curl -fsSk https://localhost/api/health | grep -q '"status":"ok"'
+          curl -fsSkI https://localhost/ | grep -qi '^strict-transport-security:'
+          echo "HTTPS ok (redirecionamento, API e HSTS)"
       - name: Logs em caso de falha
         if: failure()
         run: docker compose -f compose.prod.yaml logs --no-color --tail 100

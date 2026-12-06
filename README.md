@@ -67,6 +67,7 @@ flowchart LR
         prometheus --> exporter[nginx-exporter]
         exporter -->|"nginx:8081/stub_status"| nginx
         grafana --> prometheus
+        certbot[certbot<br/>Let's Encrypt] -.->|"certificado e desafio ACME"| nginx
     end
 
     subgraph data[Rede data interna]
@@ -83,6 +84,7 @@ flowchart LR
 | `prometheus` | Coleta métricas do back, do nginx (via exporter) e de si mesmo. |
 | `nginx-exporter` | Converte o `stub_status` do nginx para o formato do Prometheus. |
 | `grafana` | Painéis. Datasource e dashboard já vêm provisionados. Exige login. |
+| `certbot` (só produção) | Emite o certificado Let's Encrypt (desafio HTTP-01 por webroot) e tenta renová-lo a cada 12 horas. Roda com o mesmo usuário (UID 101) do nginx. |
 | `seed` (só dev) | Insere dados de exemplo no banco e termina. |
 
 ## 4. Tecnologias e versões
@@ -104,6 +106,7 @@ flowchart LR
 | Monitoramento | `prom/prometheus` | v3.16.0 |
 | Monitoramento | `grafana/grafana` | 12.4.16 |
 | Monitoramento | `nginx/nginx-prometheus-exporter` | 1.5.4 |
+| HTTPS | `certbot/certbot` (Let's Encrypt) | v5.10.0 |
 | Orquestração | Docker Compose | v2 |
 | CI/CD | GitHub Actions + GHCR | — |
 
@@ -173,6 +176,10 @@ Crie o `.env` na raiz com `cp .env.example .env`. O `.env` **não vai para o Git
 | `GRAFANA_ADMIN_USER` | Usuário administrador do Grafana | `admin` |
 | `GRAFANA_ADMIN_PASSWORD` | Senha do Grafana. **Obrigatória.** | *(defina a sua)* |
 | `GRAFANA_ROOT_URL` | URL pública do Grafana. Em dev pode ficar vazia. Em produção é **obrigatória**. | `https://seu-dominio/grafana/` |
+| `DOMAIN` | Domínio público, sem `https://`. Só produção; ativa o modo HTTPS quando há certificado. | `meuapp.duckdns.org` |
+| `LETSENCRYPT_EMAIL` | E-mail para avisos de expiração do certificado. Só produção. | `voce@exemplo.com` |
+| `LETSENCRYPT_STAGING` | `1` usa o ambiente de testes da Let's Encrypt (certificado não confiável, sem limite de tentativas). | `0` |
+| `LETSENCRYPT_FORCE` | `1` força nova emissão (ex.: trocar o certificado de teste pelo real). | `0` |
 | `GHCR_OWNER` | Dono do repositório no GitHub, em minúsculas (prefixo das imagens). Só produção. | `catarina-yu` |
 | `IMAGE_TAG` | Tag das imagens a usar. Só produção. | `latest` ou o sha do commit |
 | `NGINX_PORT` | Porta local do nginx (dev) | `8080` |
@@ -191,17 +198,31 @@ O arquivo é o `compose.prod.yaml`. Diferenças em relação ao desenvolvimento:
 |---|---|---|
 | Imagens | Construídas localmente (`build`) | Baixadas do GHCR (sem `build`) |
 | Código | Montado por volume | Embutido na imagem |
-| Portas | Nginx e depuração, só em `127.0.0.1` | **Só o nginx** (porta 80, e 443 com HTTPS) |
+| Portas | Nginx e depuração, só em `127.0.0.1` | **Só o nginx** (80, que redireciona, e 443 com HTTPS) |
+| HTTPS | Não (HTTP em `localhost`) | Sim, com certificado Let's Encrypt |
 | Banco | Porta de depuração aberta localmente | Sem porta; rede interna isolada |
 | Dados de exemplo | Sim (`seed`) | Não |
 | Reinício | Manual | `restart: unless-stopped` |
 
-No servidor, com o `.env` preenchido (incluindo `GHCR_OWNER`, `IMAGE_TAG` e `GRAFANA_ROOT_URL`):
+No servidor, com o `.env` preenchido (incluindo `GHCR_OWNER`, `IMAGE_TAG`, `GRAFANA_ROOT_URL`, `DOMAIN` e `LETSENCRYPT_EMAIL`):
 
 ```bash
 docker compose -f compose.prod.yaml pull
 docker compose -f compose.prod.yaml up -d --wait
 ```
+
+**Primeira instalação: emitir o certificado HTTPS** (uma única vez, com o domínio já apontando para o IP do servidor e as portas 80 e 443 abertas). Sem certificado, o nginx sobe em HTTP e já serve o desafio da Let's Encrypt; depois da emissão ele passa a servir HTTPS e redireciona HTTP para HTTPS.
+
+```bash
+# 1) (recomendado) teste primeiro no ambiente de testes: coloque LETSENCRYPT_STAGING=1 no .env
+docker compose -f compose.prod.yaml run --rm certbot issue
+# 2) quando funcionar, volte LETSENCRYPT_STAGING=0 e LETSENCRYPT_FORCE=1 e emita o certificado real
+docker compose -f compose.prod.yaml run --rm certbot issue
+# 3) reinicie o nginx para ele passar ao modo HTTPS
+docker compose -f compose.prod.yaml restart nginx
+```
+
+Depois disso volte `LETSENCRYPT_FORCE=0`. A renovação é automática: o serviço `certbot` tenta a cada 12 horas (só renova perto do vencimento) e o nginx recarrega o certificado a cada 6 horas.
 
 Se as imagens estiverem privadas no GHCR, faça login antes: `echo <TOKEN> | docker login ghcr.io -u <USUARIO> --password-stdin` (token com permissão `read:packages`).
 
@@ -213,8 +234,8 @@ Arquivo: [`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml). Dispara e
 |---|---|---|
 | Testes do back | Sobe um Postgres descartável, compila o TypeScript e roda os testes de integração da API. | Sempre |
 | Lint e build do front | `npm ci`, `npm run lint` e `npm run build`. | Sempre |
-| Build e push | Constrói as 5 imagens (`aso-backend`, `aso-frontend`, `aso-nginx`, `aso-prometheus`, `aso-grafana`) e publica no GHCR com a tag do commit (sha). Na `main` publica também `latest`. | Depois das duas etapas acima |
-| Teste de integração | Sobe a stack de produção (`compose.prod.yaml`) com as imagens recém-publicadas e roda o `scripts/smoke-test.sh`: `/api/health`, gravação e leitura de categoria e tarefa no banco pela API, front, Grafana exigindo login e `/api/metrics` não público. Confere também que o Prometheus coleta os 3 alvos. | Depois do build e push |
+| Build e push | Constrói as 6 imagens (`aso-backend`, `aso-frontend`, `aso-nginx`, `aso-prometheus`, `aso-grafana`, `aso-certbot`) e publica no GHCR com a tag do commit (sha). Na `main` publica também `latest`. | Depois das duas etapas acima |
+| Teste de integração | Sobe a stack de produção (`compose.prod.yaml`) com as imagens recém-publicadas e roda o `scripts/smoke-test.sh`: `/api/health`, gravação e leitura de categoria e tarefa no banco pela API, front, Grafana exigindo login e `/api/metrics` não público. Confere também que o Prometheus coleta os 3 alvos e testa o nginx em **modo HTTPS** com um certificado autoassinado gerado no job (redirecionamento 301 de HTTP para HTTPS, API por HTTPS e cabeçalho HSTS). | Depois do build e push |
 | Deploy | Entra por SSH na VM, envia o `compose.prod.yaml`, faz `pull` e `up -d --wait` com a tag do commit. | Só em push na `main` e com a variável `DEPLOY_ENABLED=true` |
 | Teste pós-deploy | Roda o mesmo `smoke-test.sh` na URL pública e confere que HTTP redireciona para HTTPS. | Depois do deploy |
 
@@ -260,7 +281,9 @@ Ele grava e lê dados pela API e remove o que criou ao final. Termina com códig
 - Pasta `~/aso` com um `.env` próprio (mesmo formato do `.env.example`) e permissão `600`.
 - Domínio ou subdomínio apontando para o IP fixo da VM.
 
-**HTTPS e certificado:** **[PREENCHER]** descreva como foi emitido o certificado (Let's Encrypt via certbot, por exemplo), onde ficam os arquivos e como é a renovação. Descreva também como o nginx redireciona HTTP para HTTPS (`301`). **Atenção:** o `nginx/default.conf` atual ainda escuta só em HTTP (porta 8080 do container); a configuração de TLS e o redirecionamento precisam ser feitos antes da tag `v1.0`.
+**HTTPS e certificado:** o certificado é da Let's Encrypt, emitido pelo serviço `certbot` pelo desafio HTTP-01 (webroot compartilhado com o nginx). Os arquivos ficam no volume Docker `letsencrypt` (`/etc/letsencrypt`), e os do desafio no volume `certbot-www`. O nginx escolhe o modo ao iniciar: com certificado para `DOMAIN`, escuta em HTTPS (443) com TLS 1.2 e 1.3, HTTP/2 e HSTS, e responde `301` para `https://DOMAIN` em qualquer requisição HTTP (exceto o desafio ACME); sem certificado, serve só HTTP (necessário na primeira emissão). Os passos da emissão estão na seção 8. A renovação é automática (certbot a cada 12 h, recarga do nginx a cada 6 h).
+
+**[PREENCHER]** Informe a data da emissão do certificado, se testou antes no ambiente de testes (`LETSENCRYPT_STAGING=1`) e o resultado de `curl -I http://SEU-DOMINIO`.
 
 **Configuração no GitHub** (somente os nomes):
 
@@ -302,6 +325,8 @@ Em **Settings > Actions > General**, as permissões do workflow precisam estar e
 - **Um `Dockerfile` com alvos `dev` e produção.** Mesma base nos dois ambientes; em dev o código vem por volume.
 - **Rede `data` interna para o banco.** Só o back o alcança, e ele não tem saída para a internet.
 - **Nginx resolve `front` e `back` por nome a cada requisição.** Assim, recriar só um serviço num deploy não deixa o nginx com IP antigo.
+- **TLS terminado no próprio nginx, com Let's Encrypt e desafio HTTP-01.** Certificado gratuito, válido e renovável sem expor porta extra nem depender de DNS de provedor. O certbot roda com o mesmo UID (101) do nginx, então as chaves ficam legíveis pelo nginx sem relaxar permissões e sem executar nada como root.
+- **Dois modos no nginx (HTTP e HTTPS) escolhidos na subida.** Resolve o ovo e a galinha da primeira emissão (o nginx precisa estar no ar para o desafio, mas só tem certificado depois) e mantém a mesma imagem em dev, CI e produção.
 - **Métricas do back em porta separada.** Garante que não saiam pelo nginx, sem depender de regra de bloqueio.
 - **Integração testada com as imagens que vão para produção.** A pipeline publica e depois sobe exatamente essas imagens; o deploy reutiliza a mesma tag.
 - **Prometheus e Grafana em imagens próprias com configuração embutida.** Em produção não há `build` nem arquivos para copiar para o servidor.

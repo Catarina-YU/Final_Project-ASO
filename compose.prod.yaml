@@ -44,13 +44,35 @@ services:
   nginx:
     image: ghcr.io/${GHCR_OWNER}/aso-nginx:${IMAGE_TAG:-latest}
     restart: unless-stopped
+    environment:
+      # Com certificado emitido, o Nginx serve HTTPS e redireciona HTTP para HTTPS.
+      DOMAIN: ${DOMAIN:?Defina DOMAIN no arquivo .env}
     ports:
       - "80:8080"
+      - "443:8443"
+    volumes:
+      - letsencrypt:/etc/letsencrypt:ro
+      - certbot-www:/var/www/certbot:ro
     depends_on:
       front:
         condition: service_healthy
       back:
         condition: service_healthy
+    networks: [edge]
+
+  # Emite (uma vez) e renova (a cada 12h) o certificado Let's Encrypt.
+  # Emissão inicial: docker compose -f compose.prod.yaml run --rm certbot issue
+  certbot:
+    image: ghcr.io/${GHCR_OWNER}/aso-certbot:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN}
+      LETSENCRYPT_EMAIL: ${LETSENCRYPT_EMAIL:?Defina LETSENCRYPT_EMAIL no arquivo .env}
+      LETSENCRYPT_STAGING: ${LETSENCRYPT_STAGING:-0}
+      LETSENCRYPT_FORCE: ${LETSENCRYPT_FORCE:-0}
+    volumes:
+      - letsencrypt:/etc/letsencrypt
+      - certbot-www:/var/www/certbot
     networks: [edge]
 
   # --- Monitoramento (sem portas publicadas; Grafana sai pelo Nginx em /grafana/) ---
@@ -112,3 +134,5 @@ volumes:
   pgdata:
   promdata:
   grafanadata:
+  letsencrypt:
+  certbot-www:
