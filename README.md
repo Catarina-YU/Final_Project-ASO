@@ -1,0 +1,353 @@
+# Lavanda — Todo List
+
+Aplicação web para organizar tarefas por categoria. Resolve o problema de ter pendências espalhadas: o usuário cadastra tarefas com título, descrição, categoria e data de vencimento, marca como concluídas, filtra por status e categoria e vê num painel quantas estão pendentes, concluídas e atrasadas.
+
+O projeto é uma stack completa em containers (nginx, front, back, banco e monitoramento), com ambientes de desenvolvimento e produção, pipeline de CI/CD no GitHub Actions e imagens publicadas no GHCR.
+
+> **Como usar este README:** os trechos marcados com **[PREENCHER]** dependem de informações que só a equipe tem (nomes, endereço público, servidor). Procure por `PREENCHER` e complete antes de marcar a tag `v1.0`.
+
+## Sumário
+
+1. [Equipe](#1-equipe)
+2. [Endereços](#2-endereços)
+3. [Arquitetura](#3-arquitetura)
+4. [Tecnologias e versões](#4-tecnologias-e-versões)
+5. [Pré-requisitos](#5-pré-requisitos)
+6. [Como rodar em desenvolvimento](#6-como-rodar-em-desenvolvimento)
+7. [Variáveis de ambiente](#7-variáveis-de-ambiente)
+8. [Como rodar em produção](#8-como-rodar-em-produção)
+9. [Pipeline de CI/CD](#9-pipeline-de-cicd)
+10. [Testes](#10-testes)
+11. [Deploy](#11-deploy)
+12. [Monitoramento](#12-monitoramento)
+13. [Decisões técnicas](#13-decisões-técnicas)
+14. [Problemas encontrados](#14-problemas-encontrados)
+15. [Custos e limpeza](#15-custos-e-limpeza)
+16. [Contribuição de cada integrante](#16-contribuição-de-cada-integrante)
+
+---
+
+## 1. Equipe
+
+O grupo tem duas pessoas.
+
+| Integrante | Camada sob responsabilidade |
+|---|---|
+| Catarina Silva (`Catarina-YU`) | Front-end (Next.js) e infraestrutura: Dockerfiles do front e do nginx, Compose de dev e produção, nginx, pipeline de CI/CD, monitoramento, testes e este README |
+| Rubens-Lira (`Rubens-Lira`) | Back-end: API Node.js, modelos e banco de dados, e o Dockerfile original do back |
+
+**[PREENCHER]** Confira o nome completo do Rubens e o deploy na nuvem (quem criou e configurou a VM).
+
+## 2. Endereços
+
+| Recurso | Endereço |
+|---|---|
+| Aplicação (HTTPS) | `https://SEU-DOMINIO` |
+| Painel de monitoramento (Grafana, exige login) | `https://SEU-DOMINIO/grafana/` |
+| Healthcheck da API | `https://SEU-DOMINIO/api/health` |
+| Repositório | <https://github.com/Catarina-YU/Final_Project-ASO> |
+
+**[PREENCHER]** Depois do deploy, troque `SEU-DOMINIO` pelo domínio real nas três linhas acima (uma busca e substituição resolve) e apague esta observação. O mesmo domínio vai nas variáveis `PUBLIC_URL` e `GRAFANA_ROOT_URL` (seções 7 e 11).
+
+Em desenvolvimento: aplicação em <http://localhost:8080> e Grafana em <http://localhost:8080/grafana/>.
+
+## 3. Arquitetura
+
+O nginx é a **única porta pública**. Os demais serviços só conversam pela rede interna do Compose. O banco fica numa rede separada, sem acesso de fora.
+
+```mermaid
+flowchart LR
+    user([Usuário]) -->|HTTP e HTTPS| nginx
+
+    subgraph edge[Rede edge]
+        nginx -->|"/"| front[front<br/>Next.js]
+        nginx -->|"/api/"| back[back<br/>Express]
+        nginx -->|"/grafana/"| grafana[Grafana]
+        prometheus[Prometheus] -->|"back:9464"| back
+        prometheus --> exporter[nginx-exporter]
+        exporter -->|"nginx:8081/stub_status"| nginx
+        grafana --> prometheus
+    end
+
+    subgraph data[Rede data interna]
+        back --> db[(PostgreSQL)]
+    end
+```
+
+| Serviço | Função |
+|---|---|
+| `nginx` | Proxy reverso e única porta pública. Roteia `/` para o front, `/api/` para o back (removendo o prefixo `/api`) e `/grafana/` para o Grafana. Expõe `/stub_status` só na rede interna. |
+| `front` | Interface em Next.js (dashboard, tarefas e categorias). O navegador chama a API em `/api`, mesma origem, sem CORS. |
+| `back` | API REST (`/task`, `/type`, `/api/health`). Também serve métricas Prometheus numa porta interna (9464), fora do nginx. |
+| `db` | PostgreSQL com volume nomeado para persistência. Só alcançável pelo back. |
+| `prometheus` | Coleta métricas do back, do nginx (via exporter) e de si mesmo. |
+| `nginx-exporter` | Converte o `stub_status` do nginx para o formato do Prometheus. |
+| `grafana` | Painéis. Datasource e dashboard já vêm provisionados. Exige login. |
+| `seed` (só dev) | Insere dados de exemplo no banco e termina. |
+
+## 4. Tecnologias e versões
+
+| Camada | Tecnologia | Versão |
+|---|---|---|
+| Front | Next.js (App Router) | 16.5.0 |
+| Front | React | 19.3.1 |
+| Front | Tailwind CSS | 4.3.3 |
+| Front | TypeScript | 5.x |
+| Back | Express | 5.3.x |
+| Back | Sequelize (+ sequelize-typescript) | 6.37.x |
+| Back | TypeScript | 7.0.x |
+| Back | prom-client | 15.1.x |
+| Back | pnpm | 11.20.0 |
+| Runtime (imagens de front e back) | Node.js `node:24.23.0-alpine3.24` | 24.23.0 |
+| Banco | `postgres:17.12-alpine3.24` | 17.12 |
+| Proxy | `nginxinc/nginx-unprivileged:1.31.7-alpine3.24` | 1.31.7 |
+| Monitoramento | `prom/prometheus` | v3.16.0 |
+| Monitoramento | `grafana/grafana` | 12.4.16 |
+| Monitoramento | `nginx/nginx-prometheus-exporter` | 1.5.4 |
+| Orquestração | Docker Compose | v2 |
+| CI/CD | GitHub Actions + GHCR | — |
+
+Nenhuma imagem usa a tag `latest` como base.
+
+## 5. Pré-requisitos
+
+- **Git**.
+- **Docker** com **Compose v2** (`docker compose version`). No Windows: Docker Desktop com **WSL2** habilitado.
+- Opcionais, para rodar o smoke test fora do Docker: `bash`, `curl` e `jq`.
+- Opcional, para rodar lint e build do front fora do Docker: Node.js 24.
+
+## 6. Como rodar em desenvolvimento
+
+1. Clone o repositório:
+   ```bash
+   git clone https://github.com/Catarina-YU/Final_Project-ASO.git
+   cd Final_Project-ASO
+   ```
+2. Crie o `.env` a partir do exemplo:
+   ```bash
+   cp .env.example .env
+   ```
+   No PowerShell: `Copy-Item .env.example .env`.
+3. Abra o `.env` e preencha **`DB_PASSWORD`** e **`GRAFANA_ADMIN_PASSWORD`** com senhas suas. O resto pode ficar como está. Se alguma porta já estiver em uso na sua máquina, troque o valor correspondente no `.env`.
+4. Suba tudo:
+   ```bash
+   docker compose up --build -d
+   ```
+5. Aguarde os serviços ficarem saudáveis (na primeira vez o Grafana leva cerca de 30 segundos):
+   ```bash
+   docker compose ps
+   ```
+   Você deve ver `db`, `back`, `front`, `nginx`, `prometheus` e `grafana` como `healthy`, e `seed` como `Exited (0)`.
+6. Acesse:
+
+   | O quê | Onde |
+   |---|---|
+   | Aplicação | <http://localhost:8080> |
+   | Healthcheck da API | <http://localhost:8080/api/health> (responde `{"status":"ok"}`) |
+   | Grafana | <http://localhost:8080/grafana/> (usuário e senha do `.env`) |
+   | Prometheus (debug) | <http://localhost:9090> |
+
+   A aplicação já abre com 4 tarefas e 3 categorias de exemplo (uma delas atrasada), criadas pelo serviço `seed`.
+
+**Desenvolvimento ao vivo:** o código de `backend/src` e `frontend/` é montado por volume. Editar um arquivo atualiza o serviço sem reconstruir a imagem (o back reinicia sozinho e o front recarrega).
+
+**Comandos úteis**
+
+```bash
+docker compose logs -f back      # logs de um serviço
+docker compose down              # para tudo, mantém os dados
+docker compose down -v           # para tudo e apaga os volumes (banco e Grafana)
+```
+
+> Se você alterar `package.json` do front, recrie o volume de dependências: `docker compose down -v && docker compose up --build -d`.
+
+## 7. Variáveis de ambiente
+
+Crie o `.env` na raiz com `cp .env.example .env`. O `.env` **não vai para o Git** (está no `.gitignore`); só o `.env.example`, sem valores reais, é versionado.
+
+| Variável | Função | Exemplo |
+|---|---|---|
+| `DB_NAME` | Nome do banco | `aso` |
+| `DB_USER` | Usuário do banco | `aso` |
+| `DB_PASSWORD` | Senha do banco. **Obrigatória.** | *(defina a sua)* |
+| `GRAFANA_ADMIN_USER` | Usuário administrador do Grafana | `admin` |
+| `GRAFANA_ADMIN_PASSWORD` | Senha do Grafana. **Obrigatória.** | *(defina a sua)* |
+| `GRAFANA_ROOT_URL` | URL pública do Grafana. Em dev pode ficar vazia. Em produção é **obrigatória**. | `https://seu-dominio/grafana/` |
+| `GHCR_OWNER` | Dono do repositório no GitHub, em minúsculas (prefixo das imagens). Só produção. | `catarina-yu` |
+| `IMAGE_TAG` | Tag das imagens a usar. Só produção. | `latest` ou o sha do commit |
+| `NGINX_PORT` | Porta local do nginx (dev) | `8080` |
+| `API_DEBUG_PORT` | Porta local de depuração da API (dev) | `3000` |
+| `FRONT_DEBUG_PORT` | Porta local de depuração do front (dev) | `3001` |
+| `DB_DEBUG_PORT` | Porta local de depuração do banco (dev) | `5432` |
+| `PROMETHEUS_DEBUG_PORT` | Porta local de depuração do Prometheus (dev) | `9090` |
+
+As portas de depuração só abrem em `127.0.0.1`.
+
+## 8. Como rodar em produção
+
+O arquivo é o `compose.prod.yaml`. Diferenças em relação ao desenvolvimento:
+
+| | Desenvolvimento (`compose.yaml`) | Produção (`compose.prod.yaml`) |
+|---|---|---|
+| Imagens | Construídas localmente (`build`) | Baixadas do GHCR (sem `build`) |
+| Código | Montado por volume | Embutido na imagem |
+| Portas | Nginx e depuração, só em `127.0.0.1` | **Só o nginx** (porta 80, e 443 com HTTPS) |
+| Banco | Porta de depuração aberta localmente | Sem porta; rede interna isolada |
+| Dados de exemplo | Sim (`seed`) | Não |
+| Reinício | Manual | `restart: unless-stopped` |
+
+No servidor, com o `.env` preenchido (incluindo `GHCR_OWNER`, `IMAGE_TAG` e `GRAFANA_ROOT_URL`):
+
+```bash
+docker compose -f compose.prod.yaml pull
+docker compose -f compose.prod.yaml up -d --wait
+```
+
+Se as imagens estiverem privadas no GHCR, faça login antes: `echo <TOKEN> | docker login ghcr.io -u <USUARIO> --password-stdin` (token com permissão `read:packages`).
+
+## 9. Pipeline de CI/CD
+
+Arquivo: [`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml). Dispara em **push na `main`** e em **pull requests**. Se qualquer etapa falhar, as seguintes não rodam.
+
+| Etapa | O que faz | Quando |
+|---|---|---|
+| Testes do back | Sobe um Postgres descartável, compila o TypeScript e roda os testes de integração da API. | Sempre |
+| Lint e build do front | `npm ci`, `npm run lint` e `npm run build`. | Sempre |
+| Build e push | Constrói as 5 imagens (`aso-backend`, `aso-frontend`, `aso-nginx`, `aso-prometheus`, `aso-grafana`) e publica no GHCR com a tag do commit (sha). Na `main` publica também `latest`. | Depois das duas etapas acima |
+| Teste de integração | Sobe a stack de produção (`compose.prod.yaml`) com as imagens recém-publicadas e roda o `scripts/smoke-test.sh`: `/api/health`, gravação e leitura de categoria e tarefa no banco pela API, front, Grafana exigindo login e `/api/metrics` não público. Confere também que o Prometheus coleta os 3 alvos. | Depois do build e push |
+| Deploy | Entra por SSH na VM, envia o `compose.prod.yaml`, faz `pull` e `up -d --wait` com a tag do commit. | Só em push na `main` e com a variável `DEPLOY_ENABLED=true` |
+| Teste pós-deploy | Roda o mesmo `smoke-test.sh` na URL pública e confere que HTTP redireciona para HTTPS. | Depois do deploy |
+
+Os segredos ficam somente em *GitHub Secrets*; nenhum valor sensível está no repositório.
+
+## 10. Testes
+
+**Testes do back** (6 testes de integração da API contra um Postgres real: health, ciclo completo de categorias e de tarefas, gravação do vencimento, erros 400 e 404). Com a stack de desenvolvimento no ar:
+
+```bash
+docker compose run --rm -v "$(pwd)/backend/tests:/app/tests" back \
+  node --import tsx --test "tests/**/*.test.ts"
+```
+
+No PowerShell, troque `$(pwd)` por `${PWD}`. Resultado esperado: `pass 6`, `fail 0`.
+
+**Front:**
+
+```bash
+cd frontend && npm ci && npm run lint && npm run build
+```
+
+**Smoke test** (o mesmo da pipeline; precisa de `bash`, `curl` e `jq`):
+
+```bash
+bash scripts/smoke-test.sh http://localhost:8080
+```
+
+Ele grava e lê dados pela API e remove o que criou ao final. Termina com código diferente de zero se qualquer verificação falhar.
+
+## 11. Deploy
+
+> **[PREENCHER]** Informe onde está hospedado (provedor, tipo e tamanho da VM, região, domínio) e a data do deploy.
+
+**Modelo adotado:** VM Linux com Docker. O workflow entra por SSH e executa `docker compose pull` e `up -d`.
+
+**Configuração do servidor** (roteiro; marque o que foi feito):
+
+- Usuário comum com `sudo` e login **somente por chave SSH**.
+- No `/etc/ssh/sshd_config`: `PermitRootLogin no` e `PasswordAuthentication no`.
+- Firewall liberando **apenas as portas 22, 80 e 443**.
+- Docker e Compose v2 instalados; o usuário do deploy no grupo `docker`.
+- Pasta `~/aso` com um `.env` próprio (mesmo formato do `.env.example`) e permissão `600`.
+- Domínio ou subdomínio apontando para o IP fixo da VM.
+
+**HTTPS e certificado:** **[PREENCHER]** descreva como foi emitido o certificado (Let's Encrypt via certbot, por exemplo), onde ficam os arquivos e como é a renovação. Descreva também como o nginx redireciona HTTP para HTTPS (`301`). **Atenção:** o `nginx/default.conf` atual ainda escuta só em HTTP (porta 8080 do container); a configuração de TLS e o redirecionamento precisam ser feitos antes da tag `v1.0`.
+
+**Configuração no GitHub** (somente os nomes):
+
+| Tipo | Nome | Para quê |
+|---|---|---|
+| Secret | `DEPLOY_HOST` | Endereço da VM |
+| Secret | `DEPLOY_USER` | Usuário do SSH |
+| Secret | `DEPLOY_SSH_KEY` | Chave privada do deploy |
+| Variable | `PUBLIC_URL` | URL pública usada no teste pós-deploy |
+| Variable | `DEPLOY_ENABLED` | `true` liga o deploy e o teste pós-deploy |
+
+O login no GHCR dentro da VM usa o token temporário do próprio job (`GITHUB_TOKEN`), então não há token de pacote guardado.
+
+Em **Settings > Actions > General**, as permissões do workflow precisam estar em *Read and write* para a publicação das imagens.
+
+## 12. Monitoramento
+
+**O que é coletado**
+
+- **API (back):** requisições por rota, método e status, duração (histograma, usado para a latência p95), memória do processo e atraso do event loop.
+- **Nginx:** conexões ativas, lendo, escrevendo e ociosas, e total de requisições.
+- **Disponibilidade:** o estado `up` de cada alvo.
+
+**Como acessar**
+
+- **Grafana:** `/grafana/` (em dev, <http://localhost:8080/grafana/>). Usuário e senha vêm do `.env`; não há acesso anônimo nem cadastro. Abra o dashboard **ASO – Visão geral**, com 12 painéis.
+- **Prometheus:** não é exposto em produção. Para consultar, rode no servidor:
+  ```bash
+  docker compose -f compose.prod.yaml exec prometheus wget -qO- http://127.0.0.1:9090/api/v1/targets
+  ```
+  Em desenvolvimento, abra <http://localhost:9090/targets>; os alvos `back`, `nginx` e `prometheus` devem estar **UP**.
+- **Métricas do back:** ficam numa porta interna (9464) que não é publicada nem passa pelo nginx; `/api/metrics` responde 404.
+
+## 13. Decisões técnicas
+
+- **Nginx como única porta pública e rota `/api` na mesma origem.** A API não envia cabeçalhos CORS; servir front e API pela mesma origem elimina o problema e deixa uma só porta exposta.
+- **Imagens `alpine` com versão exata e usuário comum.** Imagens pequenas, reproduzíveis e sem root. O nginx usa `nginx-unprivileged`.
+- **Build em múltiplos estágios.** Back sem pnpm e sem dependências de desenvolvimento na imagem final; front com saída `standalone` do Next.js.
+- **Um `Dockerfile` com alvos `dev` e produção.** Mesma base nos dois ambientes; em dev o código vem por volume.
+- **Rede `data` interna para o banco.** Só o back o alcança, e ele não tem saída para a internet.
+- **Nginx resolve `front` e `back` por nome a cada requisição.** Assim, recriar só um serviço num deploy não deixa o nginx com IP antigo.
+- **Métricas do back em porta separada.** Garante que não saiam pelo nginx, sem depender de regra de bloqueio.
+- **Integração testada com as imagens que vão para produção.** A pipeline publica e depois sobe exatamente essas imagens; o deploy reutiliza a mesma tag.
+- **Prometheus e Grafana em imagens próprias com configuração embutida.** Em produção não há `build` nem arquivos para copiar para o servidor.
+
+**O que faríamos diferente**
+
+- Usar *migrations* em vez de `sequelize.sync()` na subida da API (que também causou uma corrida nos testes).
+- Banco gerenciado ou backups agendados do volume do Postgres.
+- Adicionar `cAdvisor` e `postgres_exporter` ao monitoramento e alertas no Grafana.
+- Guardar segredos em um gerenciador de segredos em vez de um `.env` na VM.
+- Fixar as imagens por *digest* e adicionar varredura de vulnerabilidades na pipeline.
+
+## 14. Problemas encontrados
+
+1. **O navegador bloqueava as chamadas do front à API (CORS).** A API não envia `Access-Control-Allow-Origin`. Solução: o front passou a chamar `/api` na mesma origem; em dev um *rewrite* do Next encaminhava, e na stack o nginx faz esse papel.
+2. **Erros 404 ao concluir e editar tarefas.** Os verbos HTTP do back (`PUT` e `PATCH`) não batiam com os que o front usava. Descobrimos lendo as rotas registradas no container e alinhamos o front; depois o back foi padronizado em `PATCH`.
+3. **A data de vencimento nunca era salva.** O controller lia `duedate` (minúsculo) do corpo, mas o campo do modelo é `dueDate`, então o Sequelize ignorava o valor. Corrigido no back.
+4. **O front não atualizava ao editar arquivos dentro do Docker no Windows.** O volume montado não avisa o Next sobre mudanças. Solução: ligar a verificação periódica de arquivos (`watchOptions.pollIntervalMs`) apenas no container de desenvolvimento, por variável de ambiente.
+5. **Os testes do back falhavam no CI com `duplicate key value violates unique constraint "pg_type_typname_nsp_index"`.** O teste e a própria API criavam as tabelas ao mesmo tempo num banco vazio. Não aparecia localmente porque o banco já tinha as tabelas. Solução: o teste passou a só esperar as tabelas existirem. Reproduzimos o erro com um Postgres novo antes de corrigir.
+6. **Risco de o nginx ficar apontando para o IP antigo de um serviço recriado.** O nginx resolve nomes só na inicialização. Solução: resolver pelo DNS do Docker a cada requisição.
+7. **A pipeline não aparecia na aba Actions logo após o primeiro push.** Foi preciso conferir as permissões em *Settings > Actions* e disparar uma nova execução.
+
+## 15. Custos e limpeza
+
+**O que consome recursos** (em um provedor de nuvem com VM): a instância em execução, o IP fixo (cobrado quando fica sem uso), o disco da VM e seus *snapshots*, e a transferência de dados. O GHCR e o GitHub Actions têm cotas gratuitas generosas para repositórios públicos.
+
+**Antes de começar:** confira as condições gratuitas e os créditos vigentes do provedor e configure um **alerta de gasto**.
+
+**Como desligar tudo ao final da avaliação**
+
+1. Na VM, parar os containers e apagar os dados:
+   ```bash
+   docker compose -f compose.prod.yaml down -v
+   ```
+2. No provedor: encerrar/excluir a instância, liberar o IP fixo, excluir discos e *snapshots* que sobrarem e remover regras de firewall e pares de chaves criados para o projeto.
+3. Remover o registro de DNS do domínio ou subdomínio.
+4. No GitHub: apagar os *secrets* e as *variables* de deploy e, se quiser, os pacotes do GHCR.
+5. Conferir no painel de cobrança do provedor que não há recursos ativos.
+
+Nunca versione chaves, tokens ou o `.env`.
+
+## 16. Contribuição de cada integrante
+
+| Integrante | Contribuição |
+|---|---|
+| Catarina Silva | **Front-end:** dashboard com resumo, gerenciamento de tarefas (CRUD, conclusão, filtros e pesquisa) e de categorias, camada de serviços e hooks para a API, tratamento de erros e estados de carregamento, tema responsivo. **Infraestrutura:** Dockerfiles (front e nginx) e ajustes no do back, `compose.yaml` e `compose.prod.yaml`, nginx como proxy reverso, seed de dados de exemplo, rota `/api/health`, testes de integração do back e smoke test, pipeline no GitHub Actions, Prometheus e Grafana (métricas no back, dashboard) e documentação. |
+| Rubens-Lira | **Back-end:** API REST em Node.js, TypeScript, Express e Sequelize (rotas `/task` e `/type`), modelos e criação das tabelas no PostgreSQL, Dockerfile original do back e a inclusão do back no repositório. **[PREENCHER]** inclua qualquer outra parte que ele tenha feito (por exemplo, a criação e a configuração da VM). |
+
+Os commits do repositório (`git shortlog -sn`) registram a autoria de cada parte.
