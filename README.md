@@ -354,7 +354,7 @@ Em **Settings > Actions > General**, as permissões do workflow precisam estar e
 
 **Custos deste projeto:** instância `t3.small` a cerca de US$ 0,02 por hora (uns US$ 15 por mês), mais o IPv4 e o disco. A conta AWS está no plano gratuito, com créditos de US$ 100 a US$ 120 válidos por 6 meses, e nesse plano não há cobrança além dos créditos. O domínio no DuckDNS e o certificado da Let's Encrypt são gratuitos. Parar a instância quando não for usada reduz o gasto.
 
-**Antes de começar:** confira as condições gratuitas e os créditos vigentes do provedor e configure um **alerta de gasto** (no AWS, o serviço *Budgets*).
+**Alerta de gasto:** foi criado um orçamento mensal de US$ 5,00 no AWS Budgets, com aviso por e-mail. Em outro provedor, confira as condições gratuitas e os créditos vigentes e configure um alerta equivalente antes de criar recursos.
 
 **Como desligar tudo ao final da avaliação**
 
