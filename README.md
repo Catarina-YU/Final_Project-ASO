@@ -344,12 +344,17 @@ Em **Settings > Actions > General**, as permissões do workflow precisam estar e
 5. **Os testes do back falhavam no CI com `duplicate key value violates unique constraint "pg_type_typname_nsp_index"`.** O teste e a própria API criavam as tabelas ao mesmo tempo num banco vazio. Não aparecia localmente porque o banco já tinha as tabelas. Solução: o teste passou a só esperar as tabelas existirem. Reproduzimos o erro com um Postgres novo antes de corrigir.
 6. **Risco de o nginx ficar apontando para o IP antigo de um serviço recriado.** O nginx resolve nomes só na inicialização. Solução: resolver pelo DNS do Docker a cada requisição.
 7. **A pipeline não aparecia na aba Actions logo após o primeiro push.** Foi preciso conferir as permissões em *Settings > Actions* e disparar uma nova execução.
+8. **O DuckDNS apontou o domínio para o IP errado.** Ao criar o subdomínio, o serviço preencheu sozinho o IP da máquina de quem cadastrou, e não o da VM. Solução: trocar manualmente pelo IP elástico e confirmar com `nslookup` antes de emitir o certificado.
+9. **`sudo` pedia senha ao usuário de deploy.** O usuário foi criado sem senha (login só por chave), então comandos administrativos remotos falhavam com "A terminal is required". Solução: o deploy só usa Docker (grupo `docker`, sem `sudo`), e a administração é feita pelo usuário padrão da AMI, que tem `sudo` sem senha.
+10. **O primeiro Teste pós-deploy falhou de propósito.** Ele exige HTTPS, mas o certificado só pode ser emitido depois que os containers sobem. Solução: deploy em HTTP, emissão do certificado de teste e depois do real, e nova execução do job, que passou.
 
 ## 15. Custos e limpeza
 
-**O que consome recursos** (em um provedor de nuvem com VM): a instância em execução, o IP fixo (cobrado quando fica sem uso), o disco da VM e seus *snapshots*, e a transferência de dados. O GHCR e o GitHub Actions têm cotas gratuitas generosas para repositórios públicos.
+**O que consome recursos** (em um provedor de nuvem com VM): a instância em execução, o IPv4 público (a AWS cobra por hora, mesmo associado a uma instância), o disco da VM e seus *snapshots*, e a transferência de dados. O GHCR e o GitHub Actions têm cotas gratuitas generosas para repositórios públicos.
 
-**Antes de começar:** confira as condições gratuitas e os créditos vigentes do provedor e configure um **alerta de gasto**.
+**Custos deste projeto:** instância `t3.small` a cerca de US$ 0,02 por hora (uns US$ 15 por mês), mais o IPv4 e o disco. A conta AWS está no plano gratuito, com créditos de US$ 100 a US$ 120 válidos por 6 meses, e nesse plano não há cobrança além dos créditos. O domínio no DuckDNS e o certificado da Let's Encrypt são gratuitos. Parar a instância quando não for usada reduz o gasto.
+
+**Antes de começar:** confira as condições gratuitas e os créditos vigentes do provedor e configure um **alerta de gasto** (no AWS, o serviço *Budgets*).
 
 **Como desligar tudo ao final da avaliação**
 
@@ -371,4 +376,4 @@ Nunca versione chaves, tokens ou o `.env`.
 | Catarina Silva | **Front-end:** dashboard com resumo, gerenciamento de tarefas (CRUD, conclusão, filtros e pesquisa) e de categorias, camada de serviços e hooks para a API, tratamento de erros e estados de carregamento, tema responsivo. **Infraestrutura:** Dockerfiles (front e nginx) e ajustes no do back, `compose.yaml` e `compose.prod.yaml`, nginx como proxy reverso, seed de dados de exemplo, rota `/api/health`, testes de integração do back e smoke test, pipeline no GitHub Actions, Prometheus e Grafana (métricas no back, dashboard) e documentação. |
 | Rubens-Lira | **Back-end:** API REST em Node.js, TypeScript, Express e Sequelize (rotas `/task` e `/type`), modelos e criação das tabelas no PostgreSQL, Dockerfile original do back e a inclusão do back no repositório. **Infraestrutura**, pipeline, monitoramento, deploy e documentação, em conjunto com a Catarina. |
 
-Os commits do repositório (`git shortlog -sn`) registram a autoria de cada parte.
+Os commits do repositório (`git shortlog -sn`) registram a autoria do código. A infraestrutura foi construída e configurada em conjunto.
