@@ -1,0 +1,32 @@
+# Dependências
+node_modules/
+.pnpm-store/
+
+# Build e outputs do TypeScript
+dist/
+build/
+*.tsbuildinfo
+
+# Variáveis de ambiente e segredos (nunca suba senhas ou chaves)
+.env
+.env.*
+!.env.example
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+pnpm-debug.log*
+
+# Testes e cobertura
+coverage/
+
+# Arquivos temporários do sistema operacional e editores
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+.idea/
+*.swp
+*.swo
