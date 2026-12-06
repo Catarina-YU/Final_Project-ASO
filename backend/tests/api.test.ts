@@ -26,8 +26,23 @@ async function api(method: string, path: string, body?: unknown) {
   return { status: response.status, body: parsed as any };
 }
 
+// O app executa sequelize.sync() ao ser importado, sem aguardar. Chamar sync() de novo aqui
+// criaria as tabelas em paralelo (erro "duplicate key" num banco vazio); então só esperamos.
+async function waitForTables() {
+  for (let attempt = 0; attempt < 60; attempt++) {
+    try {
+      await sequelize.query('SELECT 1 FROM "type" LIMIT 1');
+      await sequelize.query('SELECT 1 FROM "task" LIMIT 1');
+      return;
+    } catch {
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+  }
+  throw new Error("As tabelas não foram criadas a tempo");
+}
+
 before(async () => {
-  await sequelize.sync(); // garante as tabelas (o app faz o mesmo sem aguardar)
+  await waitForTables();
   server = app.listen(0);
   await new Promise<void>((resolve) => server.once("listening", resolve));
   baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;

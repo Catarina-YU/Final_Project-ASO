@@ -33,7 +33,8 @@ jobs:
             -e POSTGRES_DB=aso -e POSTGRES_USER=aso -e POSTGRES_PASSWORD="$pw" \
             postgres:17.12-alpine3.24
           for i in $(seq 1 30); do
-            docker exec ci-pg pg_isready -U aso -d aso && exit 0
+            # -h 127.0.0.1 (TCP): o servidor temporário da inicialização só ouve no socket local
+            docker exec ci-pg pg_isready -h 127.0.0.1 -U aso -d aso && exit 0
             sleep 2
           done
           echo "Postgres não ficou pronto" >&2
