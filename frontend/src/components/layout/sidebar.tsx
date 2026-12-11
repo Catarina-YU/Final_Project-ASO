@@ -3,7 +3,13 @@
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import type { ComponentType, SVGProps } from "react";
-import { CheckCircleIcon, ClockIcon, DashboardIcon, ListIcon, TagIcon } from "@/components/ui/icons";
+import {
+  CheckCircleIcon,
+  ClockIcon,
+  DashboardIcon,
+  ListIcon,
+  TagIcon,
+} from "@/components/ui/icons";
 
 interface NavItem {
   label: string;
@@ -13,7 +19,12 @@ interface NavItem {
 }
 
 const NAV_ITEMS: NavItem[] = [
-  { label: "Visão geral", href: "/", icon: DashboardIcon, isActive: (p) => p === "/" },
+  {
+    label: "Visão geral",
+    href: "/",
+    icon: DashboardIcon,
+    isActive: (p) => p === "/",
+  },
   {
     label: "Todas as tarefas",
     href: "/tasks",
@@ -32,7 +43,12 @@ const NAV_ITEMS: NavItem[] = [
     icon: CheckCircleIcon,
     isActive: (p, s) => p === "/tasks" && s === "completed",
   },
-  { label: "Categorias", href: "/categories", icon: TagIcon, isActive: (p) => p.startsWith("/categories") },
+  {
+    label: "Categorias",
+    href: "/categories",
+    icon: TagIcon,
+    isActive: (p) => p.startsWith("/categories"),
+  },
 ];
 
 export function SidebarFallback() {
@@ -51,8 +67,12 @@ export function Sidebar() {
             <CheckCircleIcon width={22} height={22} />
           </span>
           <span className="leading-tight">
-            <span className="block text-base font-semibold text-primary-dark">Lavanda</span>
-            <span className="hidden text-xs text-muted sm:block">Todo List</span>
+            <span className="block text-base font-semibold text-primary-dark">
+              Lavanda
+            </span>
+            <span className="hidden text-xs text-muted sm:block">
+              Todo List 1.1
+            </span>
           </span>
         </Link>
 
@@ -72,7 +92,11 @@ export function Sidebar() {
                         : "text-muted hover:bg-lavender/60 hover:text-primary-dark"
                     }`}
                   >
-                    <Icon width={18} height={18} className={active ? "text-primary" : ""} />
+                    <Icon
+                      width={18}
+                      height={18}
+                      className={active ? "text-primary" : ""}
+                    />
                     {item.label}
                   </Link>
                 </li>
